@@ -1,0 +1,33 @@
+# soyuz is the deployment tool image: it pins terraform, aws-cli, regctl, kubectl and
+# alpine in its Dockerfile, and a merged bump republishes the image the pipelines
+# consume. kubectl is pinned through ENV VERSION rather than FROM, so the docker
+# ecosystem sees the other four only.
+version: 2
+
+updates:
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    # A minor tag is a runtime or distro jump (golang:1.26 -> 1.27, alpine:3.23 ->
+    # 3.24), which is a deliberate change, not a bump. Patches flow.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+    groups:
+      images:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      ci:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
