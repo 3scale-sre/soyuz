@@ -1,6 +1,6 @@
 FROM hashicorp/terraform:1.17.2 AS terraform
 
-FROM amazon/aws-cli:2.42.2 AS aws
+FROM amazon/aws-cli:2.42.7 AS aws
 
 FROM regclient/regctl:v0.11.7 AS regctl
 
