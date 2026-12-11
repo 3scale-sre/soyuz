@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "producer": "soyuz",
+  "source_paths": [
+    "bin",
+    "requirements",
+    ".github/workflows/image-release.yaml"
+  ],
+  "images": [
+    {
+      "variant": "toolbox",
+      "repository": "quay.io/3scale-sre/soyuz",
+      "context": ".",
+      "dockerfile": "Dockerfile",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ],
+      "build_args": {},
+      "base_inputs": {
+        "BASE_IMAGE": "registry.access.redhat.com/ubi10/ubi:10.3@sha256:ded6adfa7b51d83bb97f5584dca763f72f4a9c3aa2fb3a210f17c3195159ad07"
+      },
+      "checks": [
+        [
+          "hack/checks/toolbox.sh"
+        ]
+      ],
+      "ownership": {
+        "runtime_profile": "ubi10-standard",
+        "owner": "team-sre",
+        "update_sources": [
+          "OS and base RPMs: BASE_IMAGE (registry.access.redhat.com/ubi10/ubi), refreshed by the `base-image-toolbox` update",
+          "Red Hat Ruby/MySQL/Python runtime packages: pinned by the UBI 10 stream, no separate pin",
+          "Repository obfuscator gem: my_obfuscate pinned in Dockerfile",
+          "Python payload: requirements/boto3.txt (hash-locked)",
+          "Upstream tool payloads (build-only download/build stages): terraform, aws-cli v2, regctl, kubectl, gh, yq, PolicyGenerator; versions pinned in Dockerfile"
+        ]
+      }
+    },
+    {
+      "variant": "ci",
+      "repository": "quay.io/3scale-sre/soyuz",
+      "context": ".",
+      "dockerfile": "Dockerfile-ci",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ],
+      "build_args": {},
+      "base_inputs": {
+        "BASE_IMAGE": "registry.access.redhat.com/ubi10/ubi:10.3@sha256:ded6adfa7b51d83bb97f5584dca763f72f4a9c3aa2fb3a210f17c3195159ad07"
+      },
+      "checks": [
+        [
+          "hack/checks/ci.sh"
+        ]
+      ],
+      "ownership": {
+        "runtime_profile": "ubi10-standard",
+        "owner": "team-sre",
+        "update_sources": [
+          "OS and base RPMs: BASE_IMAGE (registry.access.redhat.com/ubi10/ubi), refreshed by the `base-image-ci` update",
+          "Python payload: requirements/boto3.txt (hash-locked)",
+          "Upstream tool payloads (build-only download/build stages): terraform, aws-cli v2, regctl, kubectl, gh, yq, PolicyGenerator, liche; versions pinned in Dockerfile-ci"
+        ]
+      }
+    }
+  ],
+  "updates": [
+    {
+      "id": "base-image-toolbox",
+      "stream": "10.3",
+      "selector": {
+        "type": "base-inputs",
+        "pins": [
+          {
+            "pin": "base",
+            "repository": "registry.access.redhat.com/ubi10/ubi",
+            "mode": "tag-line",
+            "line": "10.3",
+            "platforms": [
+              "linux/amd64",
+              "linux/arm64"
+            ]
+          }
+        ]
+      },
+      "adapter": {
+        "shared": "recipe-base-inputs",
+        "recipe": ".github/image-recipe.json",
+        "variant": "toolbox",
+        "inputs": {
+          "base": "BASE_IMAGE"
+        }
+      },
+      "files": [
+        ".github/image-recipe.json"
+      ]
+    },
+    {
+      "id": "base-image-ci",
+      "stream": "10.3",
+      "selector": {
+        "type": "base-inputs",
+        "pins": [
+          {
+            "pin": "base",
+            "repository": "registry.access.redhat.com/ubi10/ubi",
+            "mode": "tag-line",
+            "line": "10.3",
+            "platforms": [
+              "linux/amd64",
+              "linux/arm64"
+            ]
+          }
+        ]
+      },
+      "adapter": {
+        "shared": "recipe-base-inputs",
+        "recipe": ".github/image-recipe.json",
+        "variant": "ci",
+        "inputs": {
+          "base": "BASE_IMAGE"
+        }
+      },
+      "files": [
+        ".github/image-recipe.json"
+      ]
+    }
+  ]
+}
