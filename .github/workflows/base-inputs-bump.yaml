@@ -1,0 +1,42 @@
+# Keeps both variants on the current UBI 10 base without Dependabot: the base is
+# a digest in the image recipe, and a rebuild only happens when a platform these
+# images build actually changed.
+#
+# One update per variant, because each image carries its own BASE_IMAGE pin. A
+# base move therefore opens up to two independently reviewed pull requests; both
+# carry `automated/base-image-bump` and are merged by Tide once the checks pass.
+#
+# Keep `uses:` and `implementation_ref` on the same full release-workflows SHA.
+name: base-inputs-bump
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolbox:
+    permissions:
+      contents: read
+    uses: 3scale-sre/release-workflows/.github/workflows/base-image-bump.yaml@de716379dadd9377c9dab5e7239dd1731124c0fc
+    with:
+      implementation_ref: de716379dadd9377c9dab5e7239dd1731124c0fc
+      recipe: .github/image-recipe.json
+      update: base-image-toolbox
+      base_branch: main
+    secrets:
+      BUMP_TOKEN: ${{ secrets.BUMP_TOKEN }}
+  ci:
+    permissions:
+      contents: read
+    uses: 3scale-sre/release-workflows/.github/workflows/base-image-bump.yaml@de716379dadd9377c9dab5e7239dd1731124c0fc
+    with:
+      implementation_ref: de716379dadd9377c9dab5e7239dd1731124c0fc
+      recipe: .github/image-recipe.json
+      update: base-image-ci
+      base_branch: main
+    secrets:
+      BUMP_TOKEN: ${{ secrets.BUMP_TOKEN }}
