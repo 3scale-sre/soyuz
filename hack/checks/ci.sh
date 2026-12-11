@@ -17,8 +17,15 @@ run() { docker run --rm -i --platform "${PLATFORM}" "${IMAGE_REF}" "$@"; }
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-got_arch="$(docker image inspect --platform "${PLATFORM}" --format '{{.Architecture}}' "${IMAGE_REF}")"
-[ "${got_arch}" = "${want_arch}" ] || fail "image architecture ${got_arch} != ${want_arch}"
+# Ask the running container, not the local CLI: `docker image inspect --platform`
+# is not available on every runner.
+case "${want_arch}" in
+  amd64) expected_machine="x86_64" ;;
+  arm64) expected_machine="aarch64" ;;
+  *) fail "unsupported platform ${PLATFORM}" ;;
+esac
+got_machine="$(run uname -m)"
+[ "${got_machine}" = "${expected_machine}" ] || fail "image runs as ${got_machine}, expected ${expected_machine}"
 
 os_id="$(run sh -c '. /etc/os-release; echo "${ID}:${VERSION_ID}"')"
 [ "${os_id}" = "rhel:10.3" ] || fail "expected RHEL 10.3 base, got ${os_id}"
