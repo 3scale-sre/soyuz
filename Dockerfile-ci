@@ -47,8 +47,9 @@ RUN set -eux; \
 RUN set -eux; \
     git clone --depth 1 --branch "${LICHE_VERSION}" https://github.com/raviqqe/liche.git /liche; \
     cd /liche; \
-    go get github.com/valyala/fasthttp@v1.63.0 golang.org/x/net@v0.62.0; \
+    go get github.com/valyala/fasthttp@v1.63.0 golang.org/x/net@v0.62.0 github.com/klauspost/compress@v1.20.5; \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath -o /out/liche .; \
+    go version -m /out/liche | grep -q "github.com/klauspost/compress[[:space:]]v1.20.5"; \
     chmod 775 /out/liche
 
 FROM ${BASE_IMAGE} AS python
