@@ -1,5 +1,10 @@
 name: test
 
+# Builds and *exercises* both variants on both architectures. A successful build
+# does not prove the toolbox works: the dump, obfuscate and AWS tooling paths are
+# what the pipelines depend on, so each matrix entry runs the variant's
+# capability check against the image it just built.
+
 on:
   pull_request:
     branches:
@@ -7,37 +12,43 @@ on:
   workflow_dispatch:
 
 jobs:
-  image-build-test:
+  image-checks:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - toolbox
+          - ci
+        platform:
+          - linux/amd64
+          - linux/arm64
     steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Build
-        uses: docker/build-push-action@v6
-        with:
-          file: Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: false
-          tags: quay.io/3scale-sre/soyuz:test
+      - name: Build ${{ matrix.variant }} for ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          dockerfile=Dockerfile
+          if [ "${{ matrix.variant }}" = ci ]; then dockerfile=Dockerfile-ci; fi
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --file "${dockerfile}" \
+            --load \
+            --tag "soyuz-${{ matrix.variant }}:test" \
+            .
 
-  ci-image-build-test:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build CI Image
-        uses: docker/build-push-action@v6
-        with:
-          file: Dockerfile-ci
-          platforms: linux/amd64,linux/arm64
-          provenance: false
-          push: false
-          tags: quay.io/3scale-sre/soyuz:test-ci
+      - name: Capability checks (${{ matrix.variant }}, ${{ matrix.platform }})
+        env:
+          IMAGE_REF: soyuz-${{ matrix.variant }}:test
+          PLATFORM: ${{ matrix.platform }}
+        run: ./hack/checks/${{ matrix.variant }}.sh

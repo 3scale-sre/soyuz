@@ -1,0 +1,34 @@
+# Publishes an immutable candidate for every merge to main that changes a build
+# input (see .github/image-recipe.json), and for an explicit dispatch. Both
+# variants are published from the same commit, so the toolbox and the CI image a
+# TaskRun uses always come from one source revision.
+#
+# Candidate tags are `<variant>-ci-<run number>-<sha12>`. Human-facing release
+# tags (`vX.Y.Z`, `vX.Y.Z-ci`) remain the tag-triggered `release.yaml` path.
+#
+# Keep `uses:` and `implementation_ref` on the same full release-workflows SHA.
+name: image-release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    permissions:
+      contents: read
+    uses: 3scale-sre/release-workflows/.github/workflows/image-release.yaml@de716379dadd9377c9dab5e7239dd1731124c0fc
+    with:
+      implementation_ref: de716379dadd9377c9dab5e7239dd1731124c0fc
+      recipe: .github/image-recipe.json
+      source_sha: ${{ github.sha }}
+      change_base_sha: ${{ github.event.before || '' }}
+      force_rebuild: ${{ github.event_name == 'workflow_dispatch' }}
+    secrets:
+      REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+      REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}

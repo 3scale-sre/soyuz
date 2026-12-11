@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/opt/3scale/venv/bin/python3
 
 import argparse
 import boto3

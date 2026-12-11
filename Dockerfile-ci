@@ -1,94 +1,88 @@
+# Common UBI 10 base for both Soyuz variants; see Dockerfile for the pin.
+ARG BASE_IMAGE=registry.access.redhat.com/ubi10/ubi:10.3
+
 FROM hashicorp/terraform:1.17.3 AS terraform
-
 FROM regclient/regctl:v0.11.7 AS regctl
+FROM amazon/aws-cli:2.42.7 AS aws
 
-FROM golang:1.27-alpine AS go
+# The tools stage always runs on the build host: the payload binaries are
+# cross-compiled for TARGETARCH, so an arm64 build does not emulate a Go toolchain.
+FROM --platform=${BUILDPLATFORM} ${BASE_IMAGE} AS tools
+
+ARG TARGETARCH
+
+ENV KUBECTL_VERSION="v1.37.2"
+ENV GITHUB_CLI_VERSION="2.105.0"
+ENV YQ_VERSION="v4.54.3"
+ENV POLICY_GENERATOR_VERSION="v1.19.0"
+ENV LICHE_VERSION="0.2.0"
+
+RUN dnf -y -q install --setopt=install_weak_deps=False \
+      go-toolset git wget tar gzip findutils \
+    && dnf -q clean all && rm -rf /var/cache/dnf
+
+RUN set -eux; \
+    case "${TARGETARCH}" in arm64) arch=arm64 ;; amd64) arch=amd64 ;; *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; esac; \
+    mkdir -p /out; \
+    wget -q -O /out/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl"; \
+    wget -q -O /tmp/gh.tgz "https://github.com/cli/cli/releases/download/v${GITHUB_CLI_VERSION}/gh_${GITHUB_CLI_VERSION}_linux_${arch}.tar.gz"; \
+    tar --strip-components=2 --extract --file /tmp/gh.tgz "gh_${GITHUB_CLI_VERSION}_linux_${arch}/bin/gh"; \
+    mv gh /out/gh; \
+    wget -q -O /tmp/yq.tgz "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${arch}.tar.gz"; \
+    tar --extract --file /tmp/yq.tgz "./yq_linux_${arch}"; \
+    mv "yq_linux_${arch}" /out/yq; \
+    chmod 775 /out/kubectl /out/gh /out/yq
+
+RUN set -eux; \
+    git clone --depth 1 --branch "${POLICY_GENERATOR_VERSION}" \
+      https://github.com/open-cluster-management-io/policy-generator-plugin.git /src; \
+    cd /src; \
+    go get golang.org/x/net@v0.62.0 golang.org/x/text@v0.44.0; \
+    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath -o /out/PolicyGenerator ./cmd/PolicyGenerator; \
+    chmod 775 /out/PolicyGenerator
 
 # liche pins 2020-era dependencies (fasthttp v1.16, x/net 2020, brotli v1.0.0,
-# compress v1.10.10). Build it from source with those bumped.
-RUN apk add --no-cache git && \
-  git clone --depth 1 https://github.com/raviqqe/liche.git /src && \
-  cd /src && \
-  go get github.com/valyala/fasthttp@latest golang.org/x/net@latest && \
-  CGO_ENABLED=0 go build -trimpath -o /go/bin/liche .
+# compress v1.10.10). Build it from source with those bumped and pinned, so a
+# rebuild is reproducible.
+RUN set -eux; \
+    git clone --depth 1 --branch "${LICHE_VERSION}" https://github.com/raviqqe/liche.git /liche; \
+    cd /liche; \
+    go get github.com/valyala/fasthttp@v1.63.0 golang.org/x/net@v0.62.0; \
+    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath -o /out/liche .; \
+    chmod 775 /out/liche
 
-FROM alpine:3.23 AS kubectl
+FROM ${BASE_IMAGE} AS python
 
-ENV VERSION="v1.37.2"
-ENV BINARY="/bin/kubectl"
+RUN dnf -y -q install --setopt=install_weak_deps=False python3-pip \
+    && dnf -q clean all && rm -rf /var/cache/dnf
 
-RUN if [ $(uname -m) == "aarch64" ]; then ARCH="arm64"; else ARCH="amd64"; fi; \
-  wget -q "https://dl.k8s.io/release/${VERSION}/bin/linux/${ARCH}/kubectl" -O ${BINARY}
+COPY requirements/boto3.txt /tmp/requirements.txt
 
-# Built from source: the published release binaries are linked against an
-# older Go toolchain and keep inheriting its stdlib CVEs.
-FROM golang:1.27-alpine AS policygenerator
+RUN python3 -m venv /opt/3scale/venv \
+    && /opt/3scale/venv/bin/pip install --quiet --no-cache-dir --require-hashes -r /tmp/requirements.txt \
+    && rm -f /tmp/requirements.txt
 
-ENV VERSION="v1.19.0"
+FROM ${BASE_IMAGE}
 
-RUN apk add --no-cache git && \
-  git clone --depth 1 --branch ${VERSION} \
-    https://github.com/open-cluster-management-io/policy-generator-plugin.git /src && \
-  cd /src && \
-  go get golang.org/x/net@v0.62.0 golang.org/x/text@v0.44.0 && \
-  CGO_ENABLED=0 go build -trimpath -o /bin/PolicyGenerator ./cmd/PolicyGenerator && \
-  chmod 775 /bin/PolicyGenerator
+# CI capabilities only: no Ruby or MySQL stack, and no Alpine/apk mechanics.
+RUN dnf -y -q install --setopt=install_weak_deps=False \
+      bash git make jq curl gnupg2 less openssh-clients patch pigz tar gzip \
+    && dnf -q clean all && rm -rf /var/cache/dnf
 
-FROM alpine:3.23 AS gh
-
-ENV GITHUB_CLI_VERSION=2.105.0
-RUN if [ $(uname -m) == "aarch64" ]; then ARCH=arm64; else ARCH=amd64; fi; \
-  wget -O /tmp/gh.tgz https://github.com/cli/cli/releases/download/v${GITHUB_CLI_VERSION}/gh_${GITHUB_CLI_VERSION}_linux_${ARCH}.tar.gz && \
-  tar --strip-components=2 --extract --file /tmp/gh.tgz \
-  gh_${GITHUB_CLI_VERSION}_linux_${ARCH}/bin/gh && mv -v gh /bin/gh
-
-FROM alpine:3.23 AS yq
-
-ENV VERSION=v4.54.3
-RUN if [ $(uname -m) == "aarch64" ]; then ARCH=arm64; else ARCH=amd64; fi; \
-  wget -O /tmp/yq.tgz  https://github.com/mikefarah/yq/releases/download/${VERSION}/yq_linux_${ARCH}.tar.gz  && \
-  tar --extract --file /tmp/yq.tgz \
-  ./yq_linux_${ARCH} && mv -v yq_linux_${ARCH} /bin/yq
-
-FROM alpine:3.23
-
-RUN apk add --update \
-  git make bash jq curl gpg gnupg less openssh patch pigz \
-  python3 py3-boto3 aws-cli && \
-  apk --purge -v del py-pip && \
-  rm -rf /var/cache/apk/* && \
-  rm -rf $HOME/.cache
-
-# Alpine 3.23 ships urllib3 2.6.3 / cryptography 46.0.7, both below the fixed
-# versions. Replace them with the current wheels; pip is removed afterwards.
-RUN apk add --no-cache py3-pip && \
-  pip install --no-cache-dir --break-system-packages --only-binary :all: \
-    urllib3==2.8.0 cryptography==50.0.0 && \
-  apk --purge -v del py3-pip && \
-  rm -rf /root/.cache
-
-COPY --from=terraform /bin/terraform /usr/local/bin
-
-COPY --from=regctl /regctl /usr/local/bin
-
-COPY --from=gh  /bin/gh /usr/local/bin
-
-COPY --from=yq  /bin/yq /usr/local/bin
-
-COPY --from=kubectl --chmod=775 /bin/kubectl /usr/local/bin
+COPY --from=tools --chmod=775 /out/kubectl /out/gh /out/yq /out/liche /usr/local/bin/
 
 ENV KUSTOMIZE_PLUGIN_HOME="/opt/kustomize/plugin"
-
-COPY --from=policygenerator --chmod=775 /bin/PolicyGenerator \
+COPY --from=tools --chmod=775 /out/PolicyGenerator \
   /opt/kustomize/plugin/policy.open-cluster-management.io/v1/policygenerator/PolicyGenerator
 
-ENV GO_BIN="/go/bin"
-ENV PATH="$GO_BIN:$PATH"
+COPY --from=terraform /bin/terraform /usr/local/bin/terraform
+COPY --from=regctl /regctl /usr/local/bin/regctl
+COPY --from=aws /usr/local/aws-cli /usr/local/aws-cli
+COPY --from=python /opt/3scale/venv /opt/3scale/venv
 
-COPY --from=go /go/bin $GO_BIN
-
+ENV AWS_BIN="/usr/local/aws-cli/v2/current/bin"
 ENV BIN_3SCALE="/opt/3scale/bin"
-ENV PATH="$BIN_3SCALE:$PATH"
+ENV PATH="$BIN_3SCALE:$AWS_BIN:$PATH"
 
 ADD bin/ $BIN_3SCALE
 RUN chmod -R 0755 $BIN_3SCALE
